@@ -34,6 +34,7 @@ export class PropertyBooking extends Document {
   total!: number;
 
   @Prop({
+    type: String,
     default: BookingStatus.PENDING,
     enum: Object.values(BookingStatus),
   })
@@ -69,6 +70,42 @@ export class PropertyBooking extends Document {
   @Prop({ min: 0 })
   price?: number;
 
+  @Prop({ required: false })
+  checkout_session_id?: string;
+
+  @Prop({ required: false })
+  checkout_url?: string;
+
+  @Prop({ required: false })
+  payment_status?: string;
+
+  @Prop({ required: false, default: 0, min: 0 })
+  checkout_attempt?: number;
+
+  @Prop({ required: false })
+  merchant_order_id?: string;
+
+  @Prop({ type: Date, required: false })
+  hold_expires_at?: Date;
+
+  @Prop({ required: false, min: 0 })
+  usd_amount_minor?: number;
+
+  @Prop({ type: Date, required: false })
+  paid_at?: Date;
+
+  @Prop({ required: false })
+  paid_currency?: string;
+
+  @Prop({ required: false, min: 0 })
+  paid_amount_minor?: number;
+
+  @Prop({ required: false })
+  payment_reference?: string;
+
+  @Prop({ required: false })
+  last_payment_error?: string;
+
   createdAt!: Date;
   updatedAt!: Date;
 }
@@ -78,3 +115,5 @@ export const PropertyBookingSchema =
 
 PropertyBookingSchema.index({ propertyId: 1, start_at: 1 });
 PropertyBookingSchema.index(ticketCodeIndex.fields, ticketCodeIndex.options);
+PropertyBookingSchema.index({ status: 1, hold_expires_at: 1 });
+PropertyBookingSchema.index({ checkout_session_id: 1 }, { sparse: true });

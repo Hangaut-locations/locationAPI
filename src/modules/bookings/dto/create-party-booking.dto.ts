@@ -20,10 +20,11 @@ export class CreatePartyBookingDto {
   @IsMongoId()
   partyId!: string;
 
-  @ApiProperty({ example: 2 })
+  @ApiProperty({ example: 2, minimum: 1, maximum: 10000 })
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(10000)
   guests!: number;
 
   @ApiPropertyOptional({
@@ -98,9 +99,8 @@ export class CreatePartyBookingDto {
   @MaxLength(40, { each: true })
   @Transform(({ value }: { value: unknown }) => {
     if (!Array.isArray(value)) return value;
-    return value.map((item) =>
-      typeof item === 'string' ? item.trim() : item,
-    );
+    const items: unknown[] = value;
+    return items.map((item) => (typeof item === 'string' ? item.trim() : item));
   })
   ticket_names?: string[];
 

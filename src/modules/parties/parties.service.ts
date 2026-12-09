@@ -30,7 +30,7 @@ import {
   FavoriteTargetType,
 } from '../favorites/schemas/favorite.schema';
 import { ListingVideo } from '../listings/video';
-import { BookingStatus } from '../bookings/schemas/booking-status';
+import { heldBookingMatch } from '../bookings/schemas/booking-status';
 import { PartyBooking } from '../bookings/schemas/party-booking.schema';
 import { MediaService } from '../media/media.service';
 import { User } from '../users/schemas/user.schema';
@@ -184,7 +184,12 @@ export class PartiesService implements OnModuleInit {
   /** How many of each extra ticket are still for sale. */
   private async choicesLeft(
     partyId: Types.ObjectId,
-    options: { name: string; price: number; available: number; details?: string }[],
+    options: {
+      name: string;
+      price: number;
+      available: number;
+      details?: string;
+    }[],
   ) {
     if (!options.length) return [];
     const rows = await this.partyBookingModel.aggregate<{
@@ -194,13 +199,17 @@ export class PartiesService implements OnModuleInit {
       {
         $match: {
           partyId,
-          status: BookingStatus.CONFIRMED,
-          $or: [
-            { ticket_name: { $type: 'string', $ne: '' } },
+          $and: [
+            heldBookingMatch(new Date()),
             {
-              ticket_names: {
-                $elemMatch: { $type: 'string', $ne: '' },
-              },
+              $or: [
+                { ticket_name: { $type: 'string', $ne: '' } },
+                {
+                  ticket_names: {
+                    $elemMatch: { $type: 'string', $ne: '' },
+                  },
+                },
+              ],
             },
           ],
         },
@@ -511,7 +520,9 @@ export class PartiesService implements OnModuleInit {
       partyData.start_date ?? party.start_date,
       partyData.end_date ?? party.end_date,
       partyData.start_time ?? party.start_time,
-      partyData.end_time === '' ? partyData.end_time : (partyData.end_time ?? party.end_time),
+      partyData.end_time === ''
+        ? partyData.end_time
+        : (partyData.end_time ?? party.end_time),
     );
     this.assertTicketOptions(
       partyData.guest_capacity ?? party.guest_capacity,

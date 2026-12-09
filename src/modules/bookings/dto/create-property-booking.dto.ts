@@ -59,10 +59,11 @@ export class CreatePropertyBookingDto {
   @Max(30)
   days?: number;
 
-  @ApiProperty({ example: 4 })
+  @ApiProperty({ example: 4, minimum: 1, maximum: 10000 })
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(10000)
   guests!: number;
 
   @ApiPropertyOptional({
