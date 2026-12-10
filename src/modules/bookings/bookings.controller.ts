@@ -1,16 +1,21 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
+  type RawBodyRequest,
   Req,
+  UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Request } from 'express';
+import { PedxoService, PedxoWebhookEvent } from '../pedxo/pedxo.service';
 import { BookingsService } from './bookings.service';
 import { CheckInDto } from './dto/check-in.dto';
 import { CreatePartyBookingDto } from './dto/create-party-booking.dto';
@@ -25,13 +30,51 @@ interface AuthenticatedRequest extends Request {
 @ApiBearerAuth()
 @Controller('bookings')
 export class BookingsController {
-  constructor(private bookingsService: BookingsService) {}
+  constructor(
+    private bookingsService: BookingsService,
+    private pedxoService: PedxoService,
+  ) {}
+
+  @Post('pedxo/webhook')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Receive signed Pedxo checkout lifecycle webhooks',
+  })
+  async pedxoWebhook(@Req() request: RawBodyRequest<Request>) {
+    const rawBody = request.rawBody;
+    const signature = request.header('pedxo-signature');
+    if (
+      !rawBody ||
+      !this.pedxoService.verifyWebhookSignature(rawBody, signature)
+    ) {
+      throw new UnauthorizedException('Invalid Pedxo webhook signature');
+    }
+
+    let event: PedxoWebhookEvent;
+    try {
+      event = JSON.parse(rawBody.toString('utf8')) as PedxoWebhookEvent;
+    } catch {
+      throw new BadRequestException('Invalid webhook JSON payload');
+    }
+
+    if (
+      !event ||
+      typeof event.type !== 'string' ||
+      !event.data ||
+      typeof event.data.id !== 'string'
+    ) {
+      throw new BadRequestException('Malformed Pedxo webhook payload');
+    }
+
+    await this.bookingsService.handlePedxoWebhook(event);
+    return { received: true };
+  }
 
   @Post('parties')
   @UseGuards(AuthGuard('jwt'))
   @ApiOperation({
     summary:
-      'Book a party. Confirmed straight away for instant parties, otherwise waits for the host. Codes go out once it is confirmed',
+      'Book a party. Paid bookings hold spots and return a Pedxo checkout_url; free bookings confirm straight away or wait for the host',
   })
   bookParty(
     @Req() request: AuthenticatedRequest,
@@ -44,13 +87,47 @@ export class BookingsController {
   @UseGuards(AuthGuard('jwt'))
   @ApiOperation({
     summary:
-      'Book a property. Confirmed straight away for instant booking, otherwise waits for the host. One booking a day, refused if the day (or a day a late booking runs into) already has a confirmed booking. Places charged per day take date + days instead of start_time + hours',
+      'Book a property. Paid bookings hold dates and return a Pedxo checkout_url; free bookings confirm straight away or wait for the host',
   })
   bookProperty(
     @Req() request: AuthenticatedRequest,
     @Body() bookingData: CreatePropertyBookingDto,
   ) {
     return this.bookingsService.bookProperty(request.user._id, bookingData);
+  }
+
+  @Get(':kind/:id/payment-status')
+  @UseGuards(AuthGuard('jwt'))
+  @ApiOperation({
+    summary: 'Poll and reconcile Pedxo checkout payment status for a booking',
+  })
+  paymentStatus(
+    @Req() request: AuthenticatedRequest,
+    @Param('kind') kind: string,
+    @Param('id') bookingId: string,
+  ) {
+    return this.bookingsService.getPaymentStatus(
+      request.user._id,
+      kind,
+      bookingId,
+    );
+  }
+
+  @Post(':kind/:id/checkout')
+  @UseGuards(AuthGuard('jwt'))
+  @ApiOperation({
+    summary: 'Resume an active checkout or retry an expired/failed checkout',
+  })
+  retryCheckout(
+    @Req() request: AuthenticatedRequest,
+    @Param('kind') kind: string,
+    @Param('id') bookingId: string,
+  ) {
+    return this.bookingsService.retryCheckout(
+      request.user._id,
+      kind,
+      bookingId,
+    );
   }
 
   @Get('trips')

@@ -27,6 +27,7 @@ export class PartyBooking extends Document {
   total!: number;
 
   @Prop({
+    type: String,
     default: BookingStatus.CONFIRMED,
     enum: Object.values(BookingStatus),
   })
@@ -79,6 +80,42 @@ export class PartyBooking extends Document {
   @Prop({ type: [String], required: false, default: undefined })
   ticket_names?: string[];
 
+  @Prop({ required: false })
+  checkout_session_id?: string;
+
+  @Prop({ required: false })
+  checkout_url?: string;
+
+  @Prop({ required: false })
+  payment_status?: string;
+
+  @Prop({ required: false, default: 0, min: 0 })
+  checkout_attempt?: number;
+
+  @Prop({ required: false })
+  merchant_order_id?: string;
+
+  @Prop({ type: Date, required: false })
+  hold_expires_at?: Date;
+
+  @Prop({ required: false, min: 0 })
+  usd_amount_minor?: number;
+
+  @Prop({ type: Date, required: false })
+  paid_at?: Date;
+
+  @Prop({ required: false })
+  paid_currency?: string;
+
+  @Prop({ required: false, min: 0 })
+  paid_amount_minor?: number;
+
+  @Prop({ required: false })
+  payment_reference?: string;
+
+  @Prop({ required: false })
+  last_payment_error?: string;
+
   createdAt!: Date;
   updatedAt!: Date;
 }
@@ -86,3 +123,5 @@ export class PartyBooking extends Document {
 export const PartyBookingSchema = SchemaFactory.createForClass(PartyBooking);
 
 PartyBookingSchema.index(ticketCodeIndex.fields, ticketCodeIndex.options);
+PartyBookingSchema.index({ status: 1, hold_expires_at: 1 });
+PartyBookingSchema.index({ checkout_session_id: 1 }, { sparse: true });

@@ -62,7 +62,11 @@ export class Property extends Document {
   @Prop({ default: 'published', enum: Object.values(StatusType) })
   status!: StatusType;
 
-  @Prop({ default: Visibility.PUBLIC, enum: Object.values(Visibility) })
+  @Prop({
+    type: String,
+    default: Visibility.PUBLIC,
+    enum: Object.values(Visibility),
+  })
   visibility!: Visibility;
 
   /** Only sent to the owner, so they can share the private link. */
