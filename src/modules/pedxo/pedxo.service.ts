@@ -5,7 +5,11 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createHmac, timingSafeEqual } from 'crypto';
+import {
+  PedxoPay,
+  PedxoPayError,
+  verifyPedxoWebhookSignature,
+} from 'pedxo-pay';
 
 export interface PedxoCheckoutItem {
   name: string;
@@ -95,42 +99,54 @@ export class PedxoService {
     return key;
   }
 
+  private createClient(timeoutMs: number): PedxoPay {
+    const key = this.requireMerchantKey();
+    return new PedxoPay({
+      merchantKey: key,
+      webhookSecret: this.webhookSecret,
+      baseUrl: this.apiUrl,
+      timeoutMs,
+    });
+  }
+
+  private handleSdkError(action: string, error: unknown): never {
+    if (error instanceof PedxoPayError) {
+      if (
+        error.statusCode === 503 &&
+        error.message.startsWith('Unable to reach')
+      ) {
+        this.logger.warn(`Pedxo ${action} failed: ${error.message}`);
+        throw new ServiceUnavailableException(
+          'Unable to reach Pedxo payment service',
+        );
+      }
+      const status = error.statusCode ?? 502;
+      this.logger.warn(`Pedxo ${action} returned ${status}: ${error.message}`);
+      throw new BadGatewayException(
+        `${action} failed (${status}): ${error.message}`,
+      );
+    }
+    this.logger.warn(
+      `Pedxo ${action} failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    throw new ServiceUnavailableException(
+      'Unable to reach Pedxo payment service',
+    );
+  }
+
   async createCheckoutSession(
     payload: CreatePedxoCheckoutPayload,
   ): Promise<PedxoCheckoutSession> {
-    const key = this.requireMerchantKey();
-    const url = `${this.apiUrl}/sexyyo/merchant/checkout-sessions`;
-    let response: Response;
+    const client = this.createClient(10_000);
+    let session: PedxoCheckoutSession;
     try {
-      response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Pedxo-Merchant-Key': key,
-        },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(10_000),
-      });
+      session = (await client.checkout.createSession(
+        payload,
+      )) as PedxoCheckoutSession;
     } catch (error) {
-      this.logger.warn(
-        `Pedxo createCheckoutSession failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-      throw new ServiceUnavailableException(
-        'Unable to reach Pedxo payment service',
-      );
+      this.handleSdkError('Payment checkout creation', error);
     }
 
-    if (!response.ok) {
-      const details = await this.readErrorMessage(response);
-      this.logger.warn(
-        `Pedxo createCheckoutSession returned ${response.status}: ${details}`,
-      );
-      throw new BadGatewayException(
-        `Payment checkout creation failed (${response.status}): ${details}`,
-      );
-    }
-
-    const session = (await response.json()) as PedxoCheckoutSession;
     if (!session?.id || !session?.checkout_url) {
       throw new BadGatewayException(
         'Pedxo returned an incomplete checkout session response',
@@ -140,37 +156,14 @@ export class PedxoService {
   }
 
   async getCheckoutSession(sessionId: string): Promise<PedxoCheckoutSession> {
-    const key = this.requireMerchantKey();
-    const url = `${this.apiUrl}/sexyyo/merchant/checkout-sessions/${encodeURIComponent(sessionId)}`;
-    let response: Response;
+    const client = this.createClient(5_000);
     try {
-      response = await fetch(url, {
-        method: 'GET',
-        headers: {
-          'X-Pedxo-Merchant-Key': key,
-        },
-        signal: AbortSignal.timeout(5_000),
-      });
+      return (await client.checkout.getSession(
+        sessionId,
+      )) as PedxoCheckoutSession;
     } catch (error) {
-      this.logger.warn(
-        `Pedxo getCheckoutSession(${sessionId}) failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-      throw new ServiceUnavailableException(
-        'Unable to reach Pedxo payment service',
-      );
+      this.handleSdkError('Unable to fetch checkout session', error);
     }
-
-    if (!response.ok) {
-      const details = await this.readErrorMessage(response);
-      this.logger.warn(
-        `Pedxo getCheckoutSession(${sessionId}) returned ${response.status}: ${details}`,
-      );
-      throw new BadGatewayException(
-        `Unable to fetch checkout session (${response.status}): ${details}`,
-      );
-    }
-
-    return (await response.json()) as PedxoCheckoutSession;
   }
 
   async cancelCheckoutSession(
@@ -178,23 +171,16 @@ export class PedxoService {
   ): Promise<PedxoCheckoutSession | null> {
     const key = this.merchantKey;
     if (!key) return null;
-    const url = `${this.apiUrl}/sexyyo/merchant/checkout-sessions/${encodeURIComponent(sessionId)}/cancel`;
+    const client = new PedxoPay({
+      merchantKey: key,
+      webhookSecret: this.webhookSecret,
+      baseUrl: this.apiUrl,
+      timeoutMs: 5_000,
+    });
     try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'X-Pedxo-Merchant-Key': key,
-        },
-        signal: AbortSignal.timeout(5_000),
-      });
-      if (!response.ok) {
-        const details = await this.readErrorMessage(response);
-        this.logger.warn(
-          `Pedxo cancelCheckoutSession(${sessionId}) returned ${response.status}: ${details}`,
-        );
-        return null;
-      }
-      return (await response.json()) as PedxoCheckoutSession;
+      return (await client.checkout.cancelSession(
+        sessionId,
+      )) as PedxoCheckoutSession;
     } catch (error) {
       this.logger.warn(
         `Pedxo cancelCheckoutSession(${sessionId}) error: ${error instanceof Error ? error.message : String(error)}`,
@@ -217,65 +203,11 @@ export class PedxoService {
     ) {
       return false;
     }
-
-    const parts = signatureHeader.split(',').map((part) => part.trim());
-    let timestampStr: string | undefined;
-    let sigHex: string | undefined;
-    for (const part of parts) {
-      if (part.startsWith('t=')) {
-        timestampStr = part.slice(2);
-      } else if (part.startsWith('v1=')) {
-        sigHex = part.slice(3);
-      }
-    }
-
-    if (!timestampStr || !sigHex || !/^\d+$/.test(timestampStr)) {
-      return false;
-    }
-    const timestamp = Number(timestampStr);
-    if (!Number.isSafeInteger(timestamp)) {
-      return false;
-    }
-
-    const nowSeconds = Math.floor(Date.now() / 1000);
-    if (Math.abs(nowSeconds - timestamp) > maxAgeSeconds) {
-      return false;
-    }
-
-    if (!/^[0-9a-f]{64}$/i.test(sigHex)) {
-      return false;
-    }
-
-    const expectedHex = createHmac('sha256', secret)
-      .update(`${timestamp}.${rawBody.toString('utf8')}`)
-      .digest('hex');
-
-    const provided = Buffer.from(sigHex.toLowerCase(), 'hex');
-    const expected = Buffer.from(expectedHex, 'hex');
-    if (provided.length !== expected.length) {
-      return false;
-    }
-    return timingSafeEqual(provided, expected);
-  }
-
-  private async readErrorMessage(response: Response): Promise<string> {
-    try {
-      const text = await response.text();
-      if (!text) return response.statusText || 'Unknown error';
-      try {
-        const parsed = JSON.parse(text) as { message?: string | string[] };
-        if (Array.isArray(parsed.message)) {
-          return parsed.message.join(', ');
-        }
-        if (typeof parsed.message === 'string' && parsed.message) {
-          return parsed.message;
-        }
-      } catch {
-        // Not JSON; fall back to plain text
-      }
-      return text.slice(0, 300);
-    } catch {
-      return response.statusText || 'Unknown error';
-    }
+    return verifyPedxoWebhookSignature(
+      rawBody,
+      signatureHeader,
+      secret,
+      maxAgeSeconds,
+    );
   }
 }
