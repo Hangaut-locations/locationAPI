@@ -880,11 +880,25 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     const merchantOrderId = `${kind}_${bookingId}_${attempt}`;
     const usdAmountMinor = this.computeUsdAmountMinor(booking.total);
     const title = booking.title?.trim() ?? '';
-    const description = (
+    const baseItem =
       title ||
-      (kind === 'party' ? 'Hangaut party booking' : 'Hangaut home booking')
+      (kind === 'party' ? 'Hangaut party booking' : 'Hangaut home booking');
+    const guestPerson = await Promise.resolve(
+      this.findPerson(booking.guestId),
+    ).catch(() => null);
+    const guestName = guestPerson
+      ? `${guestPerson.firstName ?? ''} ${guestPerson.lastName ?? ''}`.trim() ||
+        guestPerson.email ||
+        ''
+      : '';
+    const kindLabel = kind === 'party' ? 'ticket' : 'guest';
+    const countLabel = `${booking.guests} ${kindLabel}${booking.guests === 1 ? '' : 's'}`;
+    const description = (
+      guestName
+        ? `${baseItem} (${countLabel}) - Client: ${guestName}`
+        : `${baseItem} (${countLabel})`
     ).slice(0, 180);
-    const itemName = (title || 'Booking').slice(0, 120);
+    const itemName = `${baseItem} (${countLabel})`.slice(0, 120);
     const baseSiteUrl = this.checkoutBaseSiteUrl;
     const successUrl = `${baseSiteUrl}/pay/return?bookingId=${bookingId}&kind=${kind}&result=success`;
     const cancelUrl = `${baseSiteUrl}/pay/return?bookingId=${bookingId}&kind=${kind}&result=cancelled`;
