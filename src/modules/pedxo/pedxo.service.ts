@@ -137,7 +137,7 @@ export class PedxoService {
   async createCheckoutSession(
     payload: CreatePedxoCheckoutPayload,
   ): Promise<PedxoCheckoutSession> {
-    const client = this.createClient(10_000);
+    const client = this.createClient(90_000);
     let session: PedxoCheckoutSession;
     try {
       session = (await client.checkout.createSession(
@@ -156,7 +156,7 @@ export class PedxoService {
   }
 
   async getCheckoutSession(sessionId: string): Promise<PedxoCheckoutSession> {
-    const client = this.createClient(5_000);
+    const client = this.createClient(45_000);
     try {
       return (await client.checkout.getSession(
         sessionId,
@@ -175,7 +175,7 @@ export class PedxoService {
       merchantKey: key,
       webhookSecret: this.webhookSecret,
       baseUrl: this.apiUrl,
-      timeoutMs: 5_000,
+      timeoutMs: 30_000,
     });
     try {
       return (await client.checkout.cancelSession(
