@@ -26,6 +26,7 @@ export interface CreatePedxoCheckoutPayload {
   expires_at: string;
   success_url: string;
   cancel_url: string;
+  merchant_note?: string;
   split?: {
     recipient_email: string;
     platform_fee_bps?: number;
@@ -148,7 +149,7 @@ export class PedxoService {
     let session: PedxoCheckoutSession;
     try {
       session = (await client.checkout.createSession(
-        payload,
+        payload as any,
       )) as PedxoCheckoutSession;
     } catch (error) {
       this.handleSdkError('Payment checkout creation', error);

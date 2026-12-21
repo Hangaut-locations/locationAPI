@@ -1559,7 +1559,7 @@ describe('BookingsService (Pedxo Checkout Integration)', () => {
     );
   });
 
-  it('includes Unlinked Host business name and email in description when host has no pedxoWalletEmail', async () => {
+  it('keeps buyer description clean and puts unlinked host info in private merchant_note', async () => {
     const hostDoc = userModel.docs.find((u) => u._id.equals(hostId));
     if (hostDoc) {
       delete hostDoc.pedxoWalletEmail;
@@ -1584,8 +1584,10 @@ describe('BookingsService (Pedxo Checkout Integration)', () => {
 
     const lastPayload = pedxoService.createCheckoutSession.mock.calls.at(-1)?.[0];
     expect(lastPayload?.split).toBeUndefined();
-    expect(lastPayload?.description).toContain('Unlinked Host:');
-    expect(lastPayload?.description).toContain(hostDoc?.email || '');
+    expect(lastPayload?.description).not.toContain('Unlinked Host');
+    expect(lastPayload?.description).not.toContain(hostDoc?.email || '__none__');
+    expect(lastPayload?.merchant_note).toContain('Settle 85% to host:');
+    expect(lastPayload?.merchant_note).toContain(hostDoc?.email || '');
   });
 });
 

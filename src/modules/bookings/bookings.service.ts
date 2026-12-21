@@ -902,25 +902,21 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         hostPerson.email ||
         ''
       : '';
-    const hostTag = !hostPerson?.pedxoWalletEmail && hostName
-      ? `Unlinked Host: ${hostName}${
-          hostPerson?.email && hostPerson.email !== hostName
-            ? ` (${hostPerson.email})`
-            : ''
-        }`
-      : hostName
-      ? `Host: ${hostName}`
-      : '';
     const kindLabel = kind === 'party' ? 'ticket' : 'guest';
     const countLabel = `${booking.guests} ${kindLabel}${booking.guests === 1 ? '' : 's'}`;
-    const description = [
-      `${baseItem} (${countLabel})`,
-      hostTag,
-      guestName ? `Client: ${guestName}` : '',
-    ]
-      .filter(Boolean)
-      .join(' · ')
-      .slice(0, 180);
+    const description = (
+      guestName
+        ? `${baseItem} (${countLabel}) - Client: ${guestName}`
+        : `${baseItem} (${countLabel})`
+    ).slice(0, 180);
+    const merchantNote =
+      !hostPerson?.pedxoWalletEmail && hostName
+        ? `Settle 85% to host: ${hostName}${
+            hostPerson?.email && hostPerson.email !== hostName
+              ? ` (${hostPerson.email})`
+              : ''
+          }`.slice(0, 255)
+        : undefined;
     const itemName = `${baseItem} (${countLabel})`.slice(0, 120);
     const baseSiteUrl = this.checkoutBaseSiteUrl;
     const successUrl = `${baseSiteUrl}/pay/return?bookingId=${bookingId}&kind=${kind}&result=success`;
@@ -941,6 +937,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         expires_at: holdExpiresAt.toISOString(),
         success_url: successUrl,
         cancel_url: cancelUrl,
+        ...(merchantNote ? { merchant_note: merchantNote } : {}),
         ...(hostPerson?.pedxoWalletEmail
           ? {
               split: {
