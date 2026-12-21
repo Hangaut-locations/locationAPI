@@ -1586,8 +1586,10 @@ describe('BookingsService (Pedxo Checkout Integration)', () => {
     expect(lastPayload?.split).toBeUndefined();
     expect(lastPayload?.description).not.toContain('Unlinked Host');
     expect(lastPayload?.description).not.toContain(hostDoc?.email || '__none__');
-    expect(lastPayload?.merchant_note).toContain('Settle 85% to host:');
-    expect(lastPayload?.merchant_note).toContain(hostDoc?.email || '');
+    expect(lastPayload?.merchant_note).toBe(
+      `Host: ${hostDoc?.firstName || ''} ${hostDoc?.lastName || ''}`.trim(),
+    );
+    expect(lastPayload?.merchant_note).not.toContain('Settle 85%');
   });
 });
 

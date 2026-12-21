@@ -911,11 +911,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     ).slice(0, 180);
     const merchantNote =
       !hostPerson?.pedxoWalletEmail && hostName
-        ? `Settle 85% to host: ${hostName}${
-            hostPerson?.email && hostPerson.email !== hostName
-              ? ` (${hostPerson.email})`
-              : ''
-          }`.slice(0, 255)
+        ? `Host: ${hostName}`.slice(0, 255)
         : undefined;
     const itemName = `${baseItem} (${countLabel})`.slice(0, 120);
     const baseSiteUrl = this.checkoutBaseSiteUrl;
