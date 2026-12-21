@@ -54,7 +54,7 @@ export class UsersController {
     @Req() request: AuthenticatedRequest,
     @Body() updateProfileDto: UpdateProfileDto,
   ) {
-    const { email, ...changes } = updateProfileDto;
+    const { email, pedxoWalletPassword, ...changes } = updateProfileDto;
     const current = await this.usersService.findById(request.user._id);
     if (!current) {
       throw new NotFoundException('User profile not found');
@@ -72,10 +72,26 @@ export class UsersController {
       if (!cleanPedxoEmail) {
         changes.pedxoWalletEmail = '';
       } else {
-        if (this.pedxoService?.isConfigured()) {
-          const verified =
-            await this.pedxoService.verifyRecipientEmail(cleanPedxoEmail);
-          changes.pedxoWalletEmail = verified.email;
+        const previousPedxoEmail = (current.pedxoWalletEmail || '')
+          .trim()
+          .toLowerCase();
+        const isChangingEmail = cleanPedxoEmail !== previousPedxoEmail;
+        if (isChangingEmail && !pedxoWalletPassword?.trim()) {
+          throw new BadRequestException(
+            'Please enter your Pedxo Pay password to link this wallet.',
+          );
+        }
+        if (isChangingEmail || pedxoWalletPassword?.trim()) {
+          if (this.pedxoService?.isConfigured()) {
+            const verified =
+              await this.pedxoService.verifyRecipientCredentials(
+                cleanPedxoEmail,
+                pedxoWalletPassword || '',
+              );
+            changes.pedxoWalletEmail = verified.email;
+          } else {
+            changes.pedxoWalletEmail = cleanPedxoEmail;
+          }
         } else {
           changes.pedxoWalletEmail = cleanPedxoEmail;
         }

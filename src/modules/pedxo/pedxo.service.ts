@@ -1,8 +1,10 @@
 import {
   BadGatewayException,
+  BadRequestException,
   Injectable,
   Logger,
   ServiceUnavailableException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -217,6 +219,46 @@ export class PedxoService {
       const msg = Array.isArray(parsed?.message)
         ? parsed.message[0]
         : parsed?.message || `Pedxo recipient lookup failed (${response.status})`;
+      throw new BadGatewayException(msg);
+    }
+    return parsed as { verified: boolean; email: string; name: string };
+  }
+
+  async verifyRecipientCredentials(
+    email: string,
+    password: string,
+  ): Promise<{ verified: boolean; email: string; name: string }> {
+    const key = this.requireMerchantKey();
+    const url = `${this.apiUrl}/sexyyo/merchant/checkout-sessions/verify-recipient`;
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Pedxo-Merchant-Key': key,
+        },
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          password,
+        }),
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch (error) {
+      this.handleSdkError('Verify Pedxo recipient credentials', error);
+    }
+    const text = await response.text();
+    const parsed = text ? (JSON.parse(text) as any) : {};
+    if (!response.ok) {
+      const msg = Array.isArray(parsed?.message)
+        ? parsed.message[0]
+        : parsed?.message || `Pedxo credential verification failed (${response.status})`;
+      if (response.status === 401) {
+        throw new UnauthorizedException(msg);
+      }
+      if (response.status === 400 || response.status === 403 || response.status === 404) {
+        throw new BadRequestException(msg);
+      }
       throw new BadGatewayException(msg);
     }
     return parsed as { verified: boolean; email: string; name: string };
