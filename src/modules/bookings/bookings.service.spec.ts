@@ -1494,6 +1494,70 @@ describe('BookingsService (Pedxo Checkout Integration)', () => {
     expect(propertyBookingModel.docs).toHaveLength(0);
     expect(pedxoService.createCheckoutSession).not.toHaveBeenCalled();
   });
+
+  it('passes 85/15 split and host payout hold schedule to Pedxo when host has linked a Pedxo wallet', async () => {
+    const hostDoc = userModel.docs.find((u) => u._id === hostId);
+    if (hostDoc) {
+      hostDoc.pedxoWalletEmail = 'host.wallet@pedxo.com';
+      hostDoc.payoutSchedule = 'monthly';
+    }
+    const party = makeParty({ price: 100 });
+    partyModel.docs.push(party);
+    pedxoService.createCheckoutSession.mockImplementationOnce((payload) =>
+      Promise.resolve(
+        makeSession({
+          id: 'sess_split_monthly',
+          merchant_order_id: payload.merchant_order_id,
+          checkout_url: 'http://localhost:5174/checkout?session=sess_split_monthly',
+        }),
+      ),
+    );
+
+    await service.bookParty(guestId.toHexString(), {
+      partyId: party._id.toHexString(),
+      guests: 1,
+    });
+
+    expect(pedxoService.createCheckoutSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        split: {
+          recipient_email: 'host.wallet@pedxo.com',
+          platform_fee_bps: 1500,
+          settlement_hold_days: 30,
+        },
+      }),
+    );
+
+    if (hostDoc) {
+      hostDoc.payoutSchedule = 'weekly';
+    }
+    const party2 = makeParty({ price: 100 });
+    partyModel.docs.push(party2);
+    pedxoService.createCheckoutSession.mockImplementationOnce((payload) =>
+      Promise.resolve(
+        makeSession({
+          id: 'sess_split_weekly',
+          merchant_order_id: payload.merchant_order_id,
+          checkout_url: 'http://localhost:5174/checkout?session=sess_split_weekly',
+        }),
+      ),
+    );
+
+    await service.bookParty(guestId.toHexString(), {
+      partyId: party2._id.toHexString(),
+      guests: 1,
+    });
+
+    expect(pedxoService.createCheckoutSession).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        split: {
+          recipient_email: 'host.wallet@pedxo.com',
+          platform_fee_bps: 1500,
+          settlement_hold_days: 7,
+        },
+      }),
+    );
+  });
 });
 
 async function waitForCalls(
