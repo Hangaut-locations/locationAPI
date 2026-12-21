@@ -888,21 +888,39 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     const baseItem =
       title ||
       (kind === 'party' ? 'Hangaut party booking' : 'Hangaut home booking');
-    const guestPerson = await Promise.resolve(
-      this.findPerson(booking.guestId),
-    ).catch(() => null);
+    const [guestPerson, hostPerson] = await Promise.all([
+      Promise.resolve(this.findPerson(booking.guestId)).catch(() => null),
+      Promise.resolve(this.findPerson(booking.hostId)).catch(() => null),
+    ]);
     const guestName = guestPerson
       ? `${guestPerson.firstName ?? ''} ${guestPerson.lastName ?? ''}`.trim() ||
         guestPerson.email ||
         ''
       : '';
+    const hostName = hostPerson
+      ? `${hostPerson.firstName ?? ''} ${hostPerson.lastName ?? ''}`.trim() ||
+        hostPerson.email ||
+        ''
+      : '';
+    const hostTag = !hostPerson?.pedxoWalletEmail && hostName
+      ? `Unlinked Host: ${hostName}${
+          hostPerson?.email && hostPerson.email !== hostName
+            ? ` (${hostPerson.email})`
+            : ''
+        }`
+      : hostName
+      ? `Host: ${hostName}`
+      : '';
     const kindLabel = kind === 'party' ? 'ticket' : 'guest';
     const countLabel = `${booking.guests} ${kindLabel}${booking.guests === 1 ? '' : 's'}`;
-    const description = (
-      guestName
-        ? `${baseItem} (${countLabel}) - Client: ${guestName}`
-        : `${baseItem} (${countLabel})`
-    ).slice(0, 180);
+    const description = [
+      `${baseItem} (${countLabel})`,
+      hostTag,
+      guestName ? `Client: ${guestName}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+      .slice(0, 180);
     const itemName = `${baseItem} (${countLabel})`.slice(0, 120);
     const baseSiteUrl = this.checkoutBaseSiteUrl;
     const successUrl = `${baseSiteUrl}/pay/return?bookingId=${bookingId}&kind=${kind}&result=success`;
@@ -913,10 +931,6 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         `Booking exceeds maximum of ${MAX_BOOKING_GUESTS} guests for checkout`,
       );
     }
-
-    const hostPerson = await Promise.resolve(
-      this.findPerson(booking.hostId),
-    ).catch(() => null);
 
     try {
       const session = await this.pedxoService.createCheckoutSession({

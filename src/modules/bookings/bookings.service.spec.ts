@@ -1558,6 +1558,35 @@ describe('BookingsService (Pedxo Checkout Integration)', () => {
       }),
     );
   });
+
+  it('includes Unlinked Host business name and email in description when host has no pedxoWalletEmail', async () => {
+    const hostDoc = userModel.docs.find((u) => u._id.equals(hostId));
+    if (hostDoc) {
+      delete hostDoc.pedxoWalletEmail;
+    }
+    const partyUnlinked = makeParty({ price: 80, title: 'Sunset Boat Party' });
+    partyModel.docs.push(partyUnlinked);
+
+    pedxoService.createCheckoutSession.mockImplementationOnce((payload) =>
+      Promise.resolve(
+        makeSession({
+          id: 'sess_unlinked_host',
+          merchant_order_id: payload.merchant_order_id,
+          checkout_url: 'http://localhost:5174/checkout?session=sess_unlinked_host',
+        }),
+      ),
+    );
+
+    await service.bookParty(guestId.toHexString(), {
+      partyId: partyUnlinked._id.toHexString(),
+      guests: 2,
+    });
+
+    const lastPayload = pedxoService.createCheckoutSession.mock.calls.at(-1)?.[0];
+    expect(lastPayload?.split).toBeUndefined();
+    expect(lastPayload?.description).toContain('Unlinked Host:');
+    expect(lastPayload?.description).toContain(hostDoc?.email || '');
+  });
 });
 
 async function waitForCalls(
