@@ -109,14 +109,6 @@ export class UpdateProfileDto {
   pedxoWalletEmail?: string;
 
   @ApiPropertyOptional({
-    description: 'Pedxo Pay account password used to verify ownership when linking a payout wallet (never stored).',
-  })
-  @IsOptional()
-  @IsString()
-  @MaxLength(256)
-  pedxoWalletPassword?: string;
-
-  @ApiPropertyOptional({
     example: 'weekly',
     enum: ['weekly', 'monthly'],
     description: 'Scheduled withdrawal hold window for host payouts',

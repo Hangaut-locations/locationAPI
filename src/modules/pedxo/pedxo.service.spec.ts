@@ -1,7 +1,6 @@
 import {
   BadGatewayException,
   ServiceUnavailableException,
-  UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHmac } from 'crypto';
@@ -200,52 +199,6 @@ describe('PedxoService', () => {
         .mockRejectedValue(new Error('network error'));
 
       await expect(service.cancelCheckoutSession('sess_1')).resolves.toBeNull();
-    });
-
-    it('verifyRecipientCredentials posts email/password and throws UnauthorizedException on 401', async () => {
-      const service = new PedxoService(makeConfig());
-      const fetchSpy = jest
-        .spyOn(globalThis, 'fetch')
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          text: async () =>
-            JSON.stringify({
-              verified: true,
-              email: 'host@pedxo.com',
-              name: 'Host User',
-            }),
-        } as Response)
-        .mockResolvedValueOnce({
-          ok: false,
-          status: 401,
-          text: async () =>
-            JSON.stringify({
-              message: 'Invalid Pedxo Pay email or password.',
-            }),
-        } as Response);
-
-      await expect(
-        service.verifyRecipientCredentials('Host@Pedxo.com', 'Secret!123'),
-      ).resolves.toEqual({
-        verified: true,
-        email: 'host@pedxo.com',
-        name: 'Host User',
-      });
-      expect(fetchSpy).toHaveBeenCalledWith(
-        `${apiUrl}/sexyyo/merchant/checkout-sessions/verify-recipient`,
-        expect.objectContaining({
-          method: 'POST',
-          body: JSON.stringify({
-            email: 'host@pedxo.com',
-            password: 'Secret!123',
-          }),
-        }),
-      );
-
-      await expect(
-        service.verifyRecipientCredentials('host@pedxo.com', 'WrongPass'),
-      ).rejects.toThrow(UnauthorizedException);
     });
   });
 });
