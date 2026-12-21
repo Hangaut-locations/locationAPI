@@ -9,6 +9,8 @@ export interface Person {
   lastName: string;
   email: string;
   phone?: string;
+  pedxoWalletEmail?: string;
+  payoutSchedule?: 'weekly' | 'monthly';
 }
 
 export type Kind = 'party' | 'home';
@@ -128,6 +130,83 @@ const totalRow = (item: AnyBooking): Row[] => [
   { label: 'Total', value: money(item.booking.total) },
 ];
 
+const paidBookingAmount = (item: AnyBooking): string => {
+  const b = item.booking as unknown as {
+    total: number;
+    paid_currency?: string;
+    paid_amount_minor?: number;
+  };
+  if (
+    b.paid_currency &&
+    typeof b.paid_amount_minor === 'number' &&
+    b.paid_amount_minor > 0
+  ) {
+    const formatted = `${(b.paid_amount_minor / 100).toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })} ${b.paid_currency}`;
+    return b.paid_currency.toUpperCase() === 'USD'
+      ? formatted
+      : `${formatted} (${money(b.total)})`;
+  }
+  return money(b.total);
+};
+
+const isBookingPaid = (item: AnyBooking): boolean => {
+  const b = item.booking as unknown as {
+    payment_status?: string;
+    payment_reference?: string;
+  };
+  return b.payment_status === 'paid' || Boolean(b.payment_reference);
+};
+
+const receiptRows = (
+  item: AnyBooking,
+  host: Person,
+  forHost: boolean,
+): Row[] => {
+  const b = item.booking as unknown as {
+    total: number;
+    payment_reference?: string;
+    paid_at?: Date | string;
+  };
+  const paid = isBookingPaid(item);
+  const amountValue = paidBookingAmount(item);
+  const hostShare = money(Math.round(b.total * 85) / 100);
+  const schedule = host.payoutSchedule === 'monthly' ? 'monthly' : 'weekly';
+
+  return [
+    ...(paid
+      ? [
+          {
+            label: 'Payment status',
+            value: 'Transaction Successful (Paid via Pedxo Pay)',
+          },
+        ]
+      : []),
+    {
+      label: forHost ? 'Booking total' : 'Amount paid',
+      value: amountValue,
+    },
+    ...(forHost
+      ? [
+          {
+            label: 'Your host payout (85%)',
+            value: host.pedxoWalletEmail
+              ? `${hostShare} → ${host.pedxoWalletEmail} (${schedule} unlock)`
+              : `${hostShare} (Link your Pedxo Pay wallet in Host Dashboard to receive direct payouts)`,
+          },
+        ]
+      : []),
+    ...(b.payment_reference
+      ? [{ label: 'Payment reference', value: b.payment_reference }]
+      : []),
+    ...(b.paid_at
+      ? [{ label: 'Paid on', value: nigeriaTime(new Date(b.paid_at)) }]
+      : []),
+  ];
+};
+
 const noteRow = (note?: string): Row[] =>
   note ? [{ label: 'Note', value: note }] : [];
 
@@ -241,6 +320,7 @@ export const confirmedMails = async (
   const booker = fullName(guest);
   const link = links(item, siteUrl);
   const { title } = item.booking;
+  const paid = isBookingPaid(item);
   const going =
     item.kind === 'party'
       ? `You're going to ${title}!`
@@ -256,9 +336,12 @@ export const confirmedMails = async (
       );
       const content: MailContent = {
         to: email,
-        subject: acceptedByHost
-          ? `Booking confirmed: ${title}`
-          : `Your code for ${title}`,
+        subject:
+          isBooker && paid
+            ? `Transaction Successful — Receipt & Code for ${title}`
+            : acceptedByHost
+              ? `Booking confirmed: ${title}`
+              : `Your code for ${title}`,
         heading: isBooker
           ? acceptedByHost
             ? `${host.firstName} accepted your booking. ${going}`
@@ -275,6 +358,7 @@ export const confirmedMails = async (
         images,
         rows: [
           ...listingRows(item),
+          ...(isBooker ? receiptRows(item, host, false) : []),
           ...(isBooker ? [] : [{ label: 'Booked by', value: booker }]),
           { label: 'Group', value: people(item.booking.guests) },
           { label: 'Host', value: fullName(host) },
@@ -289,22 +373,25 @@ export const confirmedMails = async (
     }),
   );
 
-  if (acceptedByHost) return guestMails;
+  if (acceptedByHost && !paid) return guestMails;
 
   const hostMail: MailContent = {
     to: host.email,
-    subject: `New booking: ${title}`,
+    subject: paid
+      ? `Transaction Successful — Payment Receipt: ${title}`
+      : `New booking: ${title}`,
     heading:
       item.kind === 'party'
         ? `${booker} booked ${plural(item.booking.guests, 'spot')} for ${title}`
         : `${booker} booked ${title}`,
-    intro:
-      'Everyone in the group got their own code. Check them in from the guest list when they arrive.',
+    intro: paid
+      ? 'Payment succeeded! Here is your online booking receipt. Everyone in the group got their own code.'
+      : 'Everyone in the group got their own code. Check them in from the guest list when they arrive.',
     rows: [
       ...guestContact(guest),
       ...listingRows(item),
       ...groupRows(item),
-      ...totalRow(item),
+      ...receiptRows(item, host, true),
       ...noteRow(item.booking.note),
     ],
     link: link.guestList,

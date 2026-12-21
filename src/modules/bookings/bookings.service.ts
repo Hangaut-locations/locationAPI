@@ -888,12 +888,18 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     const baseItem =
       title ||
       (kind === 'party' ? 'Hangaut party booking' : 'Hangaut home booking');
-    const guestPerson = await Promise.resolve(
-      this.findPerson(booking.guestId),
-    ).catch(() => null);
+    const [guestPerson, hostPerson] = await Promise.all([
+      Promise.resolve(this.findPerson(booking.guestId)).catch(() => null),
+      Promise.resolve(this.findPerson(booking.hostId)).catch(() => null),
+    ]);
     const guestName = guestPerson
       ? `${guestPerson.firstName ?? ''} ${guestPerson.lastName ?? ''}`.trim() ||
         guestPerson.email ||
+        ''
+      : '';
+    const hostName = hostPerson
+      ? `${hostPerson.firstName ?? ''} ${hostPerson.lastName ?? ''}`.trim() ||
+        hostPerson.email ||
         ''
       : '';
     const kindLabel = kind === 'party' ? 'ticket' : 'guest';
@@ -903,6 +909,10 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         ? `${baseItem} (${countLabel}) - Client: ${guestName}`
         : `${baseItem} (${countLabel})`
     ).slice(0, 180);
+    const merchantNote =
+      !hostPerson?.pedxoWalletEmail && hostName
+        ? `Host: ${hostName}`.slice(0, 255)
+        : undefined;
     const itemName = `${baseItem} (${countLabel})`.slice(0, 120);
     const baseSiteUrl = this.checkoutBaseSiteUrl;
     const successUrl = `${baseSiteUrl}/pay/return?bookingId=${bookingId}&kind=${kind}&result=success`;
@@ -914,10 +924,6 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    const hostPerson = await Promise.resolve(
-      this.findPerson(booking.hostId),
-    ).catch(() => null);
-
     try {
       const session = await this.pedxoService.createCheckoutSession({
         merchant_order_id: merchantOrderId,
@@ -927,6 +933,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         expires_at: holdExpiresAt.toISOString(),
         success_url: successUrl,
         cancel_url: cancelUrl,
+        ...(merchantNote ? { merchant_note: merchantNote } : {}),
         ...(hostPerson?.pedxoWalletEmail
           ? {
               split: {

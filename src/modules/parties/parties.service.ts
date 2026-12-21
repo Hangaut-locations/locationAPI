@@ -311,6 +311,19 @@ export class PartiesService implements OnModuleInit {
     partyData: CreatePartyDto,
     images: Express.Multer.File[] = [],
   ): Promise<Party> {
+    if (this.userModel && typeof this.userModel.findById === 'function') {
+      const owner = await this.userModel
+        .findById(ownerId)
+        .select('pedxoWalletEmail')
+        .lean()
+        .exec();
+      if (owner && !owner.pedxoWalletEmail?.trim()) {
+        throw new BadRequestException(
+          'Please link your Pedxo Pay wallet in your Host Dashboard before hosting a party.',
+        );
+      }
+    }
+
     this.assertDateOrder(partyData.start_date, partyData.end_date);
     this.assertEndTime(
       partyData.start_date,

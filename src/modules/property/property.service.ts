@@ -101,6 +101,19 @@ export class PropertyService implements OnModuleInit {
     propertyData: CreatePropertyDto,
     images: Express.Multer.File[] = [],
   ): Promise<Property> {
+    if (this.userModel && typeof this.userModel.findById === 'function') {
+      const owner = await this.userModel
+        .findById(ownerId)
+        .select('pedxoWalletEmail')
+        .lean()
+        .exec();
+      if (owner && !owner.pedxoWalletEmail?.trim()) {
+        throw new BadRequestException(
+          'Please link your Pedxo Pay wallet in your Host Dashboard before listing a property.',
+        );
+      }
+    }
+
     const { video, ...fields } = propertyData;
     const listingVideo = await this.mediaService.nextVideo(
       null,
