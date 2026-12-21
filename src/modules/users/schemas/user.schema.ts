@@ -46,6 +46,12 @@ export class User extends Document {
   @Prop()
   emailVerified?: boolean;
 
+  @Prop({ trim: true, lowercase: true })
+  pedxoWalletEmail?: string;
+
+  @Prop({ enum: ['weekly', 'monthly'], default: 'weekly' })
+  payoutSchedule?: 'weekly' | 'monthly';
+
   @Prop({ default: Date.now })
   createdAt!: Date;
 

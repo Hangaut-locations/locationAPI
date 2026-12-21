@@ -308,8 +308,13 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
   private findPerson(id: Types.ObjectId | string) {
     return this.userModel
       .findById(id)
-      .select('firstName lastName email phone')
-      .lean<Person>()
+      .select('firstName lastName email phone pedxoWalletEmail payoutSchedule')
+      .lean<
+        Person & {
+          pedxoWalletEmail?: string;
+          payoutSchedule?: 'weekly' | 'monthly';
+        }
+      >()
       .exec();
   }
 
@@ -909,6 +914,10 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
+    const hostPerson = await Promise.resolve(
+      this.findPerson(booking.hostId),
+    ).catch(() => null);
+
     try {
       const session = await this.pedxoService.createCheckoutSession({
         merchant_order_id: merchantOrderId,
@@ -918,6 +927,16 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         expires_at: holdExpiresAt.toISOString(),
         success_url: successUrl,
         cancel_url: cancelUrl,
+        ...(hostPerson?.pedxoWalletEmail
+          ? {
+              split: {
+                recipient_email: hostPerson.pedxoWalletEmail,
+                platform_fee_bps: 1500,
+                settlement_hold_days:
+                  hostPerson.payoutSchedule === 'monthly' ? 30 : 7,
+              },
+            }
+          : {}),
       });
 
       const updated = await this.updateBookingRecord(
