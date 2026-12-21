@@ -308,8 +308,13 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
   private findPerson(id: Types.ObjectId | string) {
     return this.userModel
       .findById(id)
-      .select('firstName lastName email phone')
-      .lean<Person>()
+      .select('firstName lastName email phone pedxoWalletEmail payoutSchedule')
+      .lean<
+        Person & {
+          pedxoWalletEmail?: string;
+          payoutSchedule?: 'weekly' | 'monthly';
+        }
+      >()
       .exec();
   }
 
@@ -880,11 +885,25 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     const merchantOrderId = `${kind}_${bookingId}_${attempt}`;
     const usdAmountMinor = this.computeUsdAmountMinor(booking.total);
     const title = booking.title?.trim() ?? '';
-    const description = (
+    const baseItem =
       title ||
-      (kind === 'party' ? 'Hangaut party booking' : 'Hangaut home booking')
+      (kind === 'party' ? 'Hangaut party booking' : 'Hangaut home booking');
+    const guestPerson = await Promise.resolve(
+      this.findPerson(booking.guestId),
+    ).catch(() => null);
+    const guestName = guestPerson
+      ? `${guestPerson.firstName ?? ''} ${guestPerson.lastName ?? ''}`.trim() ||
+        guestPerson.email ||
+        ''
+      : '';
+    const kindLabel = kind === 'party' ? 'ticket' : 'guest';
+    const countLabel = `${booking.guests} ${kindLabel}${booking.guests === 1 ? '' : 's'}`;
+    const description = (
+      guestName
+        ? `${baseItem} (${countLabel}) - Client: ${guestName}`
+        : `${baseItem} (${countLabel})`
     ).slice(0, 180);
-    const itemName = (title || 'Booking').slice(0, 120);
+    const itemName = `${baseItem} (${countLabel})`.slice(0, 120);
     const baseSiteUrl = this.checkoutBaseSiteUrl;
     const successUrl = `${baseSiteUrl}/pay/return?bookingId=${bookingId}&kind=${kind}&result=success`;
     const cancelUrl = `${baseSiteUrl}/pay/return?bookingId=${bookingId}&kind=${kind}&result=cancelled`;
@@ -895,6 +914,10 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
+    const hostPerson = await Promise.resolve(
+      this.findPerson(booking.hostId),
+    ).catch(() => null);
+
     try {
       const session = await this.pedxoService.createCheckoutSession({
         merchant_order_id: merchantOrderId,
@@ -904,6 +927,16 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         expires_at: holdExpiresAt.toISOString(),
         success_url: successUrl,
         cancel_url: cancelUrl,
+        ...(hostPerson?.pedxoWalletEmail
+          ? {
+              split: {
+                recipient_email: hostPerson.pedxoWalletEmail,
+                platform_fee_bps: 1500,
+                settlement_hold_days:
+                  hostPerson.payoutSchedule === 'monthly' ? 30 : 7,
+              },
+            }
+          : {}),
       });
 
       const updated = await this.updateBookingRecord(

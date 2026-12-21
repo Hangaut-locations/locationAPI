@@ -7,6 +7,7 @@ import {
   HttpCode,
   HttpStatus,
   NotFoundException,
+  Optional,
   Patch,
   Post,
   Req,
@@ -18,6 +19,7 @@ import { Request } from 'express';
 import { ProfilePhotoDto } from './dto/profile-photo.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { UsersService } from './users.service';
+import { PedxoService } from '../pedxo/pedxo.service';
 
 interface AuthenticatedRequest extends Request {
   user: {
@@ -30,7 +32,10 @@ interface AuthenticatedRequest extends Request {
 @UseGuards(AuthGuard('jwt'))
 @Controller('users')
 export class UsersController {
-  constructor(private usersService: UsersService) {}
+  constructor(
+    private usersService: UsersService,
+    @Optional() private pedxoService?: PedxoService,
+  ) {}
 
   @Get('profile')
   @ApiOperation({ summary: 'Get the authenticated user profile' })
@@ -60,6 +65,21 @@ export class UsersController {
           'To change your email, confirm the code we send to the new address',
         data: { field: 'email' },
       });
+    }
+
+    if (changes.pedxoWalletEmail !== undefined) {
+      const cleanPedxoEmail = changes.pedxoWalletEmail.trim().toLowerCase();
+      if (!cleanPedxoEmail) {
+        changes.pedxoWalletEmail = '';
+      } else {
+        if (this.pedxoService?.isConfigured()) {
+          const verified =
+            await this.pedxoService.verifyRecipientEmail(cleanPedxoEmail);
+          changes.pedxoWalletEmail = verified.email;
+        } else {
+          changes.pedxoWalletEmail = cleanPedxoEmail;
+        }
+      }
     }
 
     const user = await this.usersService.update(request.user._id, changes);

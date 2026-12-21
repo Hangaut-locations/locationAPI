@@ -24,6 +24,11 @@ export interface CreatePedxoCheckoutPayload {
   expires_at: string;
   success_url: string;
   cancel_url: string;
+  split?: {
+    recipient_email: string;
+    platform_fee_bps?: number;
+    settlement_hold_days?: number;
+  };
 }
 
 export interface PedxoCheckoutQuote {
@@ -137,7 +142,7 @@ export class PedxoService {
   async createCheckoutSession(
     payload: CreatePedxoCheckoutPayload,
   ): Promise<PedxoCheckoutSession> {
-    const client = this.createClient(10_000);
+    const client = this.createClient(90_000);
     let session: PedxoCheckoutSession;
     try {
       session = (await client.checkout.createSession(
@@ -156,7 +161,7 @@ export class PedxoService {
   }
 
   async getCheckoutSession(sessionId: string): Promise<PedxoCheckoutSession> {
-    const client = this.createClient(5_000);
+    const client = this.createClient(45_000);
     try {
       return (await client.checkout.getSession(
         sessionId,
@@ -175,7 +180,7 @@ export class PedxoService {
       merchantKey: key,
       webhookSecret: this.webhookSecret,
       baseUrl: this.apiUrl,
-      timeoutMs: 5_000,
+      timeoutMs: 30_000,
     });
     try {
       return (await client.checkout.cancelSession(
@@ -187,6 +192,34 @@ export class PedxoService {
       );
       return null;
     }
+  }
+
+  async verifyRecipientEmail(
+    email: string,
+  ): Promise<{ verified: boolean; email: string; name: string }> {
+    const key = this.requireMerchantKey();
+    const url = `${this.apiUrl}/sexyyo/merchant/checkout-sessions/verify-recipient?email=${encodeURIComponent(email.trim().toLowerCase())}`;
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'GET',
+        headers: {
+          'X-Pedxo-Merchant-Key': key,
+        },
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch (error) {
+      this.handleSdkError('Verify Pedxo recipient', error);
+    }
+    const text = await response.text();
+    const parsed = text ? (JSON.parse(text) as any) : {};
+    if (!response.ok) {
+      const msg = Array.isArray(parsed?.message)
+        ? parsed.message[0]
+        : parsed?.message || `Pedxo recipient lookup failed (${response.status})`;
+      throw new BadGatewayException(msg);
+    }
+    return parsed as { verified: boolean; email: string; name: string };
   }
 
   verifyWebhookSignature(

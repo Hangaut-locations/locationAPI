@@ -2,6 +2,7 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   IsEmail,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -97,4 +98,22 @@ export class UpdateProfileDto {
   @IsString()
   @MaxLength(401)
   bio?: string;
+
+  @ApiPropertyOptional({
+    example: 'host@pedxo.com',
+    description: 'Verified Pedxo Pay wallet email for direct host payouts (85%). Send "" to unlink.',
+  })
+  @Transform(trim)
+  @ValidateIf(isFilled)
+  @IsEmail({}, { message: 'Enter a valid Pedxo Pay email address' })
+  pedxoWalletEmail?: string;
+
+  @ApiPropertyOptional({
+    example: 'weekly',
+    enum: ['weekly', 'monthly'],
+    description: 'Scheduled withdrawal hold window for host payouts',
+  })
+  @IsOptional()
+  @IsIn(['weekly', 'monthly'])
+  payoutSchedule?: 'weekly' | 'monthly';
 }
