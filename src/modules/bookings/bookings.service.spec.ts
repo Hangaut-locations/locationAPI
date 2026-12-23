@@ -583,8 +583,8 @@ describe('BookingsService (Pedxo Checkout Integration)', () => {
     expect(retryNew.status).toBe(BookingStatus.AWAITING_PAYMENT);
   });
 
-  it('holds property dates during awaiting_payment (takenTimes + assertPropertyFree) and releases on cancel/expire', async () => {
-    const property = makeProperty();
+  it('blocks overlapping hours for HOUR properties while allowing non-overlapping hours on the same day, and releases holds on cancel', async () => {
+    const property = makeProperty({ charge_type: PropertyChargeType.HOUR });
     propertyModel.docs.push(property);
     const tomorrow = new Date(Date.now() + 86_400_000)
       .toISOString()
@@ -611,15 +611,42 @@ describe('BookingsService (Pedxo Checkout Integration)', () => {
     const taken = await service.takenTimes(property._id.toHexString());
     expect(taken).toHaveLength(1);
 
+    // Exact same hours (14:00-16:00) and overlapping hours (15:00-17:00) must clash
     await expect(
       service.bookProperty(otherGuestId.toHexString(), {
         propertyId: property._id.toHexString(),
         date: tomorrow,
-        start_time: '18:00',
+        start_time: '14:00',
         hours: 2,
         guests: 1,
       }),
     ).rejects.toThrow(ConflictException);
+
+    await expect(
+      service.bookProperty(otherGuestId.toHexString(), {
+        propertyId: property._id.toHexString(),
+        date: tomorrow,
+        start_time: '15:00',
+        hours: 2,
+        guests: 1,
+      }),
+    ).rejects.toThrow(ConflictException);
+
+    // Non-overlapping hours on the same day (16:00-18:00) must succeed
+    pedxoService.createCheckoutSession.mockResolvedValueOnce(
+      makeSession({ id: 'sess_home_non_overlap' }),
+    );
+    const nonOverlapping = (await service.bookProperty(
+      otherGuestId.toHexString(),
+      {
+        propertyId: property._id.toHexString(),
+        date: tomorrow,
+        start_time: '16:00',
+        hours: 2,
+        guests: 1,
+      },
+    )) as BookingResult;
+    expect(nonOverlapping.status).toBe(BookingStatus.AWAITING_PAYMENT);
 
     await service.handlePedxoWebhook({
       id: 'evt_cancel',
@@ -633,7 +660,7 @@ describe('BookingsService (Pedxo Checkout Integration)', () => {
 
     expect(propertyBookingModel.docs[0].status).toBe(BookingStatus.CANCELLED);
     expect(await service.takenTimes(property._id.toHexString())).toHaveLength(
-      0,
+      1,
     );
 
     pedxoService.createCheckoutSession.mockResolvedValueOnce(
@@ -647,6 +674,58 @@ describe('BookingsService (Pedxo Checkout Integration)', () => {
       guests: 2,
     })) as BookingResult;
     expect(second.status).toBe(BookingStatus.AWAITING_PAYMENT);
+  });
+
+  it('still blocks the whole day for DAY and PERSON properties', async () => {
+    const dayProperty = makeProperty({ charge_type: PropertyChargeType.DAY });
+    const personProperty = makeProperty({
+      charge_type: PropertyChargeType.PERSON,
+    });
+    propertyModel.docs.push(dayProperty, personProperty);
+    const tomorrow = new Date(Date.now() + 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+
+    pedxoService.createCheckoutSession.mockImplementation((payload) =>
+      Promise.resolve(
+        makeSession({
+          id: `sess_${payload.merchant_order_id}`,
+          merchant_order_id: payload.merchant_order_id,
+        }),
+      ),
+    );
+
+    await service.bookProperty(guestId.toHexString(), {
+      propertyId: dayProperty._id.toHexString(),
+      date: tomorrow,
+      days: 1,
+      guests: 2,
+    });
+    await expect(
+      service.bookProperty(otherGuestId.toHexString(), {
+        propertyId: dayProperty._id.toHexString(),
+        date: tomorrow,
+        days: 1,
+        guests: 1,
+      }),
+    ).rejects.toThrow(ConflictException);
+
+    await service.bookProperty(guestId.toHexString(), {
+      propertyId: personProperty._id.toHexString(),
+      date: tomorrow,
+      start_time: '10:00',
+      hours: 2,
+      guests: 2,
+    });
+    await expect(
+      service.bookProperty(otherGuestId.toHexString(), {
+        propertyId: personProperty._id.toHexString(),
+        date: tomorrow,
+        start_time: '16:00',
+        hours: 2,
+        guests: 1,
+      }),
+    ).rejects.toThrow(ConflictException);
   });
 
   it('idempotently confirms paid booking via concurrent webhook + polling and sends QR emails once', async () => {

@@ -122,7 +122,7 @@ const blockedDayIn = (blocked: string[], startAt: Date, endAt: Date) => {
   }
 };
 
-/** Homes take one booking a day, so a booking holds every Nigeria day it touches. */
+/** Homes take one booking a day, except hourly listings which hold exact hour windows. */
 const wholeDays = (startAt: Date, endAt: Date) => {
   const lastDay = nigeriaDate(new Date(endAt.getTime() - 1));
   return {
@@ -130,6 +130,15 @@ const wholeDays = (startAt: Date, endAt: Date) => {
     to: new Date(nigeriaDateTime(lastDay, '00:00').getTime() + DAY_MS),
   };
 };
+
+const bookingWindow = (
+  chargeType: string | undefined,
+  startAt: Date,
+  endAt: Date,
+) =>
+  chargeType === PropertyChargeType.HOUR
+    ? { from: startAt, to: endAt }
+    : wholeDays(startAt, endAt);
 
 const readableDate = (date: string) =>
   new Date(`${date}T00:00:00Z`).toLocaleDateString('en-GB', {
@@ -652,10 +661,17 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     }
 
     await this.reconcileExpiredPropertyHolds(property._id);
-    await this.assertPropertyFree(property._id, startAt, endAt);
+    await this.assertPropertyFree(
+      property._id,
+      startAt,
+      endAt,
+      undefined,
+      property.charge_type,
+    );
 
     const now = new Date();
-    const days = wholeDays(startAt, endAt);
+    const window = bookingWindow(property.charge_type, startAt, endAt);
+    const isHourly = property.charge_type === PropertyChargeType.HOUR;
     const alreadyAsked = await this.propertyBookingModel
       .findOne({
         propertyId: property._id,
@@ -667,8 +683,8 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
             hold_expires_at: { $gt: now },
           },
         ],
-        start_at: { $lt: days.to },
-        end_at: { $gt: days.from },
+        start_at: { $lt: window.to },
+        end_at: { $gt: window.from },
       })
       .select('status')
       .lean()
@@ -676,8 +692,8 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     if (alreadyAsked) {
       throw new ConflictException(
         alreadyAsked.status === BookingStatus.AWAITING_PAYMENT
-          ? 'You already have an unpaid checkout for this day. Complete payment or wait for it to expire.'
-          : 'You already sent a request for this day. Wait for the host to reply.',
+          ? `You already have an unpaid checkout for this ${isHourly ? 'time slot' : 'day'}. Complete payment or wait for it to expire.`
+          : `You already sent a request for this ${isHourly ? 'time slot' : 'day'}. Wait for the host to reply.`,
       );
     }
 
@@ -829,13 +845,18 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     ignoreOrder = false,
   ) {
     const now = new Date();
-    const days = wholeDays(booking.start_at, booking.end_at);
+    const isHourly = booking.charge_type === PropertyChargeType.HOUR;
+    const window = bookingWindow(
+      booking.charge_type,
+      booking.start_at,
+      booking.end_at,
+    );
     const clash = await this.propertyBookingModel
       .findOne({
         propertyId,
         _id: { $ne: booking._id },
-        start_at: { $lt: days.to },
-        end_at: { $gt: days.from },
+        start_at: { $lt: window.to },
+        end_at: { $gt: window.from },
         $or: [
           { status: BookingStatus.CONFIRMED },
           {
@@ -845,7 +866,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
           },
         ],
       })
-      .select('start_at')
+      .select('start_at end_at')
       .lean()
       .exec();
     if (!clash) return;
@@ -858,7 +879,9 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
             $set: {
               status: BookingStatus.PAYMENT_FAILED,
               payment_status: 'failed',
-              last_payment_error: 'Dates were taken before checkout resumed',
+              last_payment_error: isHourly
+                ? 'Selected hours were taken before checkout resumed'
+                : 'Dates were taken before checkout resumed',
             },
             $unset: { hold_expires_at: 1 },
           },
@@ -868,8 +891,13 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       await this.propertyBookingModel.deleteOne({ _id: booking._id }).exec();
     }
     const day = nigeriaDate(
-      clash.start_at > days.from ? clash.start_at : days.from,
+      clash.start_at > window.from ? clash.start_at : window.from,
     );
+    if (isHourly) {
+      throw new ConflictException(
+        `Someone already booked this place from ${clockAt(clash.start_at)} to ${clockAt(clash.end_at)} on ${readableDate(day)}. Pick different hours.`,
+      );
+    }
     throw new ConflictException(
       `Someone already booked this place on ${readableDate(day)}. Pick another day.`,
     );
@@ -1052,6 +1080,14 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       throw fieldError('date', 'Pick a time in the future');
     }
     const paidEnd = new Date(startAt.getTime() + bookingData.hours * HOUR_MS);
+    if (chargeType === PropertyChargeType.HOUR) {
+      return {
+        startAt,
+        endAt: paidEnd,
+        hours: bookingData.hours,
+        dayCount: undefined,
+      };
+    }
     const nights = bookingData.days ?? 1;
     let endAt = paidEnd;
     let dayCount: number | undefined;
@@ -1221,6 +1257,8 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         booking.propertyId,
         booking.start_at,
         booking.end_at,
+        booking._id,
+        booking.charge_type,
       );
     }
 
@@ -1251,14 +1289,18 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async declineClashingPropertyRequests(booking: PropertyBooking) {
-    const days = wholeDays(booking.start_at, booking.end_at);
+    const window = bookingWindow(
+      booking.charge_type,
+      booking.start_at,
+      booking.end_at,
+    );
     const clashing = await this.propertyBookingModel
       .find({
         _id: { $ne: booking._id },
         propertyId: booking.propertyId,
         status: BookingStatus.PENDING,
-        start_at: { $lt: days.to },
-        end_at: { $gt: days.from },
+        start_at: { $lt: window.to },
+        end_at: { $gt: window.from },
       })
       .select('_id')
       .lean()
@@ -1582,6 +1624,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         propertyBooking.start_at,
         propertyBooking.end_at,
         propertyBooking._id,
+        propertyBooking.charge_type,
       );
       return true;
     } catch (error) {
@@ -1896,14 +1939,21 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         );
       }
 
+      const effectiveChargeType =
+        property.charge_type ?? propertyBooking.charge_type;
       await this.assertPropertyFree(
         property._id,
         propertyBooking.start_at,
         propertyBooking.end_at,
         propertyBooking._id,
+        effectiveChargeType,
       );
 
-      const days = wholeDays(propertyBooking.start_at, propertyBooking.end_at);
+      const window = bookingWindow(
+        effectiveChargeType,
+        propertyBooking.start_at,
+        propertyBooking.end_at,
+      );
       const duplicate = await this.propertyBookingModel
         .findOne({
           _id: { $ne: propertyBooking._id },
@@ -1916,15 +1966,17 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
               hold_expires_at: { $gt: now },
             },
           ],
-          start_at: { $lt: days.to },
-          end_at: { $gt: days.from },
+          start_at: { $lt: window.to },
+          end_at: { $gt: window.from },
         })
         .select('_id')
         .lean()
         .exec();
       if (duplicate) {
         throw new ConflictException(
-          'You already have an active checkout or request for this day',
+          effectiveChargeType === PropertyChargeType.HOUR
+            ? 'You already have an active checkout or request for this time slot'
+            : 'You already have an active checkout or request for this day',
         );
       }
     }
@@ -2578,23 +2630,29 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     startAt: Date,
     endAt: Date,
     leaveOut?: Types.ObjectId,
+    chargeType?: string,
   ) {
-    const days = wholeDays(startAt, endAt);
+    const window = bookingWindow(chargeType, startAt, endAt);
     const clash = await this.propertyBookingModel
       .findOne({
         propertyId,
         ...heldBookingMatch(new Date()),
         ...(leaveOut ? { _id: { $ne: leaveOut } } : {}),
-        start_at: { $lt: days.to },
-        end_at: { $gt: days.from },
+        start_at: { $lt: window.to },
+        end_at: { $gt: window.from },
       })
-      .select('start_at')
+      .select('start_at end_at')
       .lean()
       .exec();
     if (clash) {
       const day = nigeriaDate(
-        clash.start_at > days.from ? clash.start_at : days.from,
+        clash.start_at > window.from ? clash.start_at : window.from,
       );
+      if (chargeType === PropertyChargeType.HOUR) {
+        throw new ConflictException(
+          `Someone already booked this place from ${clockAt(clash.start_at)} to ${clockAt(clash.end_at)} on ${readableDate(day)}. Pick different hours.`,
+        );
+      }
       throw new ConflictException(
         `Someone already booked this place on ${readableDate(day)}. Pick another day.`,
       );
